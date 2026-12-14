@@ -920,6 +920,7 @@ function stopAudio(){ if(TTS) TTS.stop().catch(()=>{}); else if(window.speechSyn
 let DICT=null, dictOn=false, dictTarget=null, dictBuf='', dictPartial='', dictKind='', dictConf=null, dictAlts=[];
 const IN_CLAUDE=!!(window.claude&&window.claude.use);  // Claude 페이지 안에서는 마이크를 직접 못 쓰고 Claude 음성 인식만 가능
 /* 브라우저 내장 음성 인식(Chrome·Edge·Safari) — 파일로 열었을 때 사용 */
+const IOS_SR=/iP(hone|ad|od)/.test(navigator.userAgent)||(navigator.platform==='MacIntel'&&navigator.maxTouchPoints>1);  // 아이폰·아이패드: 인식 중 마이크를 또 잡으면 이후 인식이 멈춰요
 function webDictation(){
   const SR=window.SpeechRecognition||window.webkitSpeechRecognition; if(!SR) return null;
   let rec=null, st=()=>{}, pa=()=>{}, fi=()=>{};
@@ -932,7 +933,7 @@ function webDictation(){
       let started=false, err=null;
       r.onstart=()=>{if(rec!==r)return;started=true;st({state:'listening'});res()};
       r.onresult=e=>{if(rec!==r)return;let interim='';for(let i=e.resultIndex;i<e.results.length;i++){const r=e.results[i];if(r.isFinal)fi({text:r[0].transcript.trim()+' ',conf:r[0].confidence,alts:Array.from(r).map(x=>x.transcript)});else interim+=r[0].transcript}pa({text:interim})};
-      r.onerror=e=>{if(rec!==r)return;err=e.error; if(!started){const c=(e.error==='not-allowed'||e.error==='service-not-allowed')?'not_granted':e.error==='audio-capture'?'no_mic':e.error==='network'?'network':'unavailable';rej({code:c})}};
+      r.onerror=e=>{if(rec!==r)return;err=e.error; if(!started){const c=(e.error==='not-allowed'||e.error==='service-not-allowed')?'not_granted':e.error==='audio-capture'?'no_mic':e.error==='network'?'network':'failed';rej({code:c})}};
       r.onend=()=>{if(rec!==r)return;rec=null;st({state:'idle',reason:err||'stopped'})};
       try{r.start()}catch(e){rec=null;rej({code:'unavailable'})}
     })},
@@ -1016,7 +1017,7 @@ function assessStart(id,target,kind){
   const started=micStart({id,kind,target,onDone:txt=>assessFinish(sess,txt)});   // 클릭에서 바로 인식 시작
   if(!dictTarget){AS=null;return}
   // 녹음(내 발음 듣기용)은 음성 인식이 마이크를 잡은 뒤에 시작 — 녹음기가 먼저 마이크를 잡으면 인식기가 소리를 못 들어요
-  if(CAN_REC&&started){started.then(async()=>{try{
+  if(CAN_REC&&started&&!IOS_SR){started.then(async()=>{try{
     if(sess.finished||AS!==sess) return;
     const stream=await navigator.mediaDevices.getUserMedia({audio:true});
     if(sess.finished){stream.getTracks().forEach(t=>t.stop());return}
