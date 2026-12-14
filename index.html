@@ -924,8 +924,32 @@ const IOS_SR=/iP(hone|ad|od)/.test(navigator.userAgent)||(navigator.platform==='
 function webDictation(){
   const SR=window.SpeechRecognition||window.webkitSpeechRecognition; if(!SR) return null;
   let rec=null, st=()=>{}, pa=()=>{}, fi=()=>{};
+  /* 아이폰·아이패드 전용: 인식기를 하나만 두고 다시 쓰고, 멈춘 채 끝 신호를 안 보내면 강제로 정리해서 다음 녹음이 막히지 않게 함 */
+  let one=null, live=false, tok=0;
+  const errCode=e=>(e==='not-allowed'||e==='service-not-allowed')?'not_granted':e==='audio-capture'?'no_mic':e==='network'?'network':'failed';
+  function iosStart(res,rej,retry){
+    const my=++tok;
+    const go=()=>{
+      if(my!==tok) return;
+      if(!one){try{one=new SR()}catch(e){rej({code:'unavailable'});return}}
+      const r=one; r.lang='en-US'; r.interimResults=true; r.continuous=false; r.maxAlternatives=5;
+      let started=false, err=null, done=false;
+      const wd=setTimeout(()=>{if(my!==tok||started||done)return; done=true; live=false; one=null; try{r.abort()}catch(e){} rej({code:'failed'})},3000);
+      r.onstart=()=>{if(my!==tok)return; started=true; live=true; clearTimeout(wd); st({state:'listening'}); res()};
+      r.onresult=e=>{if(my!==tok)return;let interim='';for(let i=e.resultIndex;i<e.results.length;i++){const x=e.results[i];if(x.isFinal)fi({text:x[0].transcript.trim()+' ',conf:x[0].confidence,alts:Array.from(x).map(y=>y.transcript)});else interim+=x[0].transcript}pa({text:interim})};
+      r.onerror=e=>{if(my!==tok)return; err=e.error; if(!started&&!done){done=true; clearTimeout(wd); one=null; rej({code:errCode(e.error)})}};
+      r.onend=()=>{if(my!==tok)return; live=false; clearTimeout(wd); if(!started){if(!done){done=true; one=null; rej({code:'failed'})} return} st({state:'idle',reason:err||'stopped'})};
+      try{r.start()}catch(e){clearTimeout(wd); done=true; live=false; one=null; try{r.abort()}catch(_){} if(!retry) iosStart(res,rej,true); else rej({code:'failed'})}
+    };
+    if(live&&one){const o=one; one=null; live=false; try{o.abort()}catch(e){} setTimeout(go,300)} else go();
+  }
+  function iosStop(){
+    if(!one||!live) return;
+    const my=tok, r=one; try{r.stop()}catch(e){}
+    setTimeout(()=>{if(my===tok&&live){live=false; one=null; try{r.abort()}catch(e){} st({state:'idle',reason:'stopped'})}},1500);
+  }
   return {web:true,
-    start(){return new Promise((res,rej)=>{
+    start(){if(IOS_SR) return new Promise((res,rej)=>iosStart(res,rej,false)); return new Promise((res,rej)=>{
       // 이전 인식이 남아 있으면 확실히 끝내고, 새 인식기만 상태를 보고하게 함 (늦게 온 이전 신호가 다음 녹음을 끊지 않도록)
       if(rec){const old=rec; rec=null; try{old.abort()}catch(e){}}
       let r; try{r=new SR()}catch(e){rej({code:'unavailable'});return}
@@ -937,7 +961,7 @@ function webDictation(){
       r.onend=()=>{if(rec!==r)return;rec=null;st({state:'idle',reason:err||'stopped'})};
       try{r.start()}catch(e){rec=null;rej({code:'unavailable'})}
     })},
-    stop(){try{rec&&rec.stop()}catch(e){}return Promise.resolve()},
+    stop(){if(IOS_SR){iosStop();return Promise.resolve()} try{rec&&rec.stop()}catch(e){}return Promise.resolve()},
     onState(f){st=f}, onPartial(f){pa=f}, onFinal(f){fi=f}};
 }
 function attachDict(d,kind){
